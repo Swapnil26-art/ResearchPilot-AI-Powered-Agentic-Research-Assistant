@@ -1,4 +1,4 @@
-# ResearchPilot — AI-Powered Agentic Research Assistant
+# ResearchPilot - AI-Powered Agentic Research Assistant
 
 ResearchPilot is a full-stack agentic AI research assistant. You give it a research task; an LLM (Groq, OpenAI-compatible tool calling) **decides for itself** whether to search the web, run a calculation, analyse a block of text, combine several tools, or simply answer directly. It observes each tool result, decides what to do next, and writes a Markdown report with clickable sources. Every step is recorded as a real execution event and shown live in a dark "agent console" next to the report.
 
@@ -13,12 +13,12 @@ This project was built and verified in an environment **without real Groq or Tav
 
 | What | Status |
 | --- | --- |
-| Backend automated tests (`pytest`, 134 tests, external services mocked — no API keys or network needed) | **Passing** |
+| Backend automated tests (`pytest`, 134 tests, external services mocked; no API keys or network needed) | **Passing** |
 | Frontend lint (`npm run lint`, oxlint) | **Passing**, zero warnings |
 | Frontend production build (`npm run build`, `tsc -b && vite build`) | **Passing** |
 | API running with **no keys** (health reports `degraded`; a research request fails gracefully with a setup message) | **Verified** |
-| Browser UI flow against the real FastAPI app **and real LangGraph graph**, driven by a scripted LLM and a fake Tavily client (ad-hoc Playwright smoke run, harness not part of this repo) | **Passed** — calculator, multi-search research with sources and a Markdown table, text analysis, live polling, history open/delete, empty/idle states, 390 px and 820 px overflow checks |
-| **Live** Groq LLM call and **live** Tavily search with real keys | **Not executed** — no credentials were available. The code paths are implemented and covered by mocked/scripted tests, but they have not been run against the real services here. |
+| Browser UI flow against the real FastAPI app **and real LangGraph graph**, driven by a scripted LLM and a fake Tavily client (ad-hoc Playwright smoke run, harness not part of this repo) | **Passed**: calculator, multi-search research with sources and a Markdown table, text analysis, live polling, history open/delete, empty/idle states, 390 px and 820 px overflow checks |
+| **Live** Groq LLM call and **live** Tavily search with real keys | **Not executed** (no credentials were available). The code paths are implemented and covered by mocked/scripted tests, but they have not been run against the real services here. |
 
 Commands, counts and numbers in this README are the results that were actually observed during the build. Anything not verified is labelled as such. See [Testing and verification](#testing-and-verification) and [Live demo](#live-demo-walkthrough).
 
@@ -65,7 +65,7 @@ Commands, counts and numbers in this README are the results that were actually o
 - The agent emits **user-facing execution events**: `analysis`, `decision`, `tool`, `limit_reached`, `final_answer`, `error`. Each has `event_id`, `type`, `message`, `tool_name`, `status`, `timestamp`, and optional `details` (tool label, summarized arguments, duration, etc.).
 - Events are **upserted by `event_id`**: a step that starts as `running` is replaced in place by its `completed` or `failed` version. While a run is in progress, every event update is persisted to SQLite so pollers see progress as it happens.
 - **No chain-of-thought exposure.** Events describe actions, arguments and results only. Think-tag blocks in model output are stripped from the final answer before it is stored or shown.
-- The UI renders only these stored events — nothing is scripted or pre-filled.
+- The UI renders only these stored events; nothing is scripted or pre-filled.
 
 ### Backend
 
@@ -215,7 +215,7 @@ sequenceDiagram
     F->>A: GET /api/history → list refreshed
 ```
 
-In the default synchronous mode (`POST /api/research` without `wait=false`) the same job runs before the response is sent and the client receives `201` with the finished record (`completed` or `failed` — agent-level failures are stored in the record, not returned as 5xx).
+In the default synchronous mode (`POST /api/research` without `wait=false`) the same job runs before the response is sent and the client receives `201` with the finished record (`completed` or `failed`; agent-level failures are stored in the record, not returned as 5xx).
 
 **Why polling instead of SSE/WebSockets?** The agent emits a handful of coarse events per run (typically 5–10), so a 700 ms poll is cheap, survives proxies and server reloads without special headers, needs no long-lived connection handling in FastAPI, and makes every intermediate state durably inspectable in SQLite. Live event persistence was added specifically so polling shows genuine in-progress steps rather than only the final result.
 
@@ -287,13 +287,13 @@ Conditional edges (`route_after_agent`, `route_after_tools`) implement the loop 
 
 All tools implement the same contract (`backend/app/tools/base.py`): validated Pydantic arguments → `ToolExecutionResult(output, summary, sources, metadata)` or a `ToolError` subclass carrying a user-safe message. `output` is handed to the LLM; `summary` is shown in the execution panel.
 
-`backend/app/tools/registry.py` is the single source of truth. Each tool is exposed to the LLM as an OpenAI-style function definition generated from its argument schema's JSON Schema and bound with `ChatGroq.bind_tools(...)`. Every LLM-generated call is re-validated server-side with `model_validate` before dispatch — malformed or unexpected arguments never reach the tool implementation.
+`backend/app/tools/registry.py` is the single source of truth. Each tool is exposed to the LLM as an OpenAI-style function definition generated from its argument schema's JSON Schema and bound with `ChatGroq.bind_tools(...)`. Every LLM-generated call is re-validated server-side with `model_validate` before dispatch, so malformed or unexpected arguments never reach the tool implementation.
 
 | Tool | What it does | Key guard rails |
 | --- | --- | --- |
 | `web_search` | Calls Tavily (`search_depth="basic"`) and returns numbered titles, URLs and snippets; the returned sources are stored on the research record and rendered in the report's Sources section. | Query 2–300 chars; `max_results` 1–5 (defaults to `MAX_SEARCH_RESULTS`); accepts only `http(s)` URLs; deduplicates; never fabricates results (empty list → "No results found."); Tavily errors are logged and replaced by a safe message; missing key → clear configuration error. |
 | `calculator` | Parses the expression with `ast.parse(..., mode="eval")` and walks an explicit allow-list of node types. **`eval` is never used.** Supports `+ - * / // % **`, unary `+/-`, parentheses and `percent_change(old, new)`, `percent_of(percent, value)`, `round(value, digits)`, `abs(value)`, `sqrt(value)`. | Max 200 chars, 60 AST nodes, literal magnitude ≤ 1e15, exponent ≤ 100, result finite and ≤ 1e18; rejects names, attributes, subscripts, lambdas, comprehensions, keyword arguments and any function not on the list; division by zero, zero base for `percent_change`, negative `sqrt` become clear errors; results formatted to avoid floating-point noise (`33.333333`). |
-| `text_analyzer` | Fully local extractive analysis — no external API. Returns word/sentence/character counts, up to 8 important terms (stop-word filtered) and up to 4 key sentences ranked by term frequency and restored to original order. | Text 10–20 000 chars; rejects text with no words; trims long sentences for display. |
+| `text_analyzer` | Fully local extractive analysis; no external API. Returns word/sentence/character counts, up to 8 important terms (stop-word filtered) and up to 4 key sentences ranked by term frequency and restored to original order. | Text 10–20 000 chars; rejects text with no words; trims long sentences for display. |
 
 The tool descriptions and the system prompt explicitly steer the model: search the web for external/current information, use the calculator for arithmetic instead of mental maths, pass the user's own text to `text_analyzer`, and never claim a tool produced data it did not return.
 
@@ -324,7 +324,7 @@ Each event stored in `execution_steps` (and returned by the API) has this shape:
 | --- | --- | --- | --- |
 | `analysis` | `analyze` | `Request analyzed. Deciding which tools, if any, are needed.` | `details`: `task_length`, `max_tool_calls` |
 | `decision` | `agent` | `Agent selected tool: Calculator.` · `Agent selected tools: Web Search, Calculator.` · `Information gathered. Preparing the final answer.` | Starts as `running` "Deciding the next step." and is replaced in place. `details.tools` lists the selected tool names. |
-| `tool` | `tools` | Running: `Calculating percent_change(450, 600).` · `Searching the web for "…".` · `Analyzing the provided text locally.` Completed: `Result: 33.333333` · `Found 3 results.` · `No results found.` · `N words, N sentences, N key points extracted.` Failed: safe error message | One event per executed call, upserted from `running` to `completed`/`failed`. `details`: `tool_label`, `arguments` (strings longer than 160 chars are stored as `{preview, length}`), `summary`, `duration_ms`; failures add `error`. Very fast local tools often go from `running` to `completed` between two polls — the stored event then shows the completed form. |
+| `tool` | `tools` | Running: `Calculating percent_change(450, 600).` · `Searching the web for "…".` · `Analyzing the provided text locally.` Completed: `Result: 33.333333` · `Found 3 results.` · `No results found.` · `N words, N sentences, N key points extracted.` Failed: safe error message | One event per executed call, upserted from `running` to `completed`/`failed`. `details`: `tool_label`, `arguments` (strings longer than 160 chars are stored as `{preview, length}`), `summary`, `duration_ms`; failures add `error`. Very fast local tools often go from `running` to `completed` between two polls, so the stored event then shows the completed form. |
 | `limit_reached` | `finalize` | `Maximum of 6 tool executions reached. Preparing the final answer from the information gathered so far.` | Present only when the tool budget was exhausted |
 | `final_answer` | `finalize` | `Final answer generated.` | Starts as `running` "Preparing your final report."; `details.answer_length` |
 | `error` | `agent` / `finalize` | e.g. `The AI model is not configured. Add GROQ_API_KEY to backend/.env and restart the server.` | `status: "failed"`; also copied to the record's `error` field |
@@ -413,8 +413,8 @@ Generated or local-only items (ignored by git): `.venv/`, `backend/.env`, `backe
 - **Python 3.11 or newer** (built and tested on Python 3.13; code uses `X | None` unions)
 - **Node.js `^20.19.0` or `>= 22.12.0`** (required by Vite 8; built with Node 24)
 - npm
-- A **Groq API key** (free tier available at <https://console.groq.com/keys>) — required for the agent to run
-- A **Tavily API key** (free tier available at <https://app.tavily.com>) — optional; required only for the `web_search` tool
+- A **Groq API key** (free tier available at <https://console.groq.com/keys>), required for the agent to run
+- A **Tavily API key** (free tier available at <https://app.tavily.com>), optional; required only for the `web_search` tool
 
 ### 1. Backend
 
@@ -507,7 +507,7 @@ Copy from [`frontend/.env.example`](frontend/.env.example).
 | --- | --- | --- | --- |
 | `VITE_API_BASE_URL` | No | `/api` | Base URL for API calls. `/api` uses the Vite dev proxy; use a full URL (e.g. `http://localhost:8000/api`) when the built frontend is served from another origin. |
 
-**Secrets:** `.env` files are gitignored and no keys are committed. `/api/health` exposes only booleans, provider names, the model name and limits — never key values. The frontend never reads any API keys.
+**Secrets:** `.env` files are gitignored and no keys are committed. `/api/health` exposes only booleans, provider names, the model name and limits, never key values. The frontend never reads any API keys.
 
 ---
 
@@ -517,7 +517,7 @@ Base path: `/api`. All responses are JSON (except `204`). Errors use `{"detail":
 
 ### `GET /api/health`
 
-Always returns `200` while the process is alive. Reflects configuration only — it does not call Groq or Tavily.
+Always returns `200` while the process is alive. Reflects configuration only; it does not call Groq or Tavily.
 
 ```json
 {
@@ -539,7 +539,7 @@ Body: `{"task": "<3–8000 characters>"}`. Extra fields are rejected.
 
 | Query param | Default | Behaviour |
 | --- | --- | --- |
-| `wait` | `true` | `true`: runs the agent before responding → `201` with the finished record. `false`: saves a `pending` record, schedules the job via FastAPI `BackgroundTasks`, and returns `202` immediately — poll `GET /api/history/{id}` for live events. |
+| `wait` | `true` | `true`: runs the agent before responding → `201` with the finished record. `false`: saves a `pending` record, schedules the job via FastAPI `BackgroundTasks`, and returns `202` immediately; poll `GET /api/history/{id}` for live events. |
 
 ```bash
 # Synchronous
@@ -600,7 +600,7 @@ Deletes the record. Returns `204` with an empty body, or `404` if it does not ex
 ### Other
 
 - `GET /` (not under `/api`, hidden from docs) returns a small JSON pointer: app name, version, `/docs`, `/api/health`.
-- `GET /docs` — Swagger UI; `GET /openapi.json` — OpenAPI schema.
+- `GET /docs`: Swagger UI; `GET /openapi.json`: OpenAPI schema.
 
 ---
 
@@ -611,14 +611,14 @@ Single table `research_history` (SQLAlchemy model `ResearchHistory`):
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | INTEGER | no | autoincrement | Primary key |
-| `user_task` | TEXT | no | — | Task as submitted (trimmed) |
+| `user_task` | TEXT | no | - | Task as submitted (trimmed) |
 | `status` | VARCHAR(32) | no | `pending` | `pending` → `running` → `completed` / `failed` |
-| `final_answer` | TEXT | yes | — | Markdown report |
+| `final_answer` | TEXT | yes | - | Markdown report |
 | `execution_steps` | JSON | no | `[]` | Ordered list of event objects (see [Execution events](#execution-events)); updated via read-modify-write on each event |
 | `sources` | JSON | no | `[]` | Web sources actually returned by `web_search`: `{title, url, snippet}` |
-| `error` | TEXT | yes | — | User-safe failure message for failed runs |
+| `error` | TEXT | yes | - | User-safe failure message for failed runs |
 | `created_at` | DATETIME | no | UTC now | Serialized with a `Z`/UTC offset |
-| `completed_at` | DATETIME | yes | — | Set when the run reaches `completed` or `failed` |
+| `completed_at` | DATETIME | yes | - | Set when the run reaches `completed` or `failed` |
 
 SQLite details: the engine sets `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000` on connect and uses `check_same_thread=False`, so the background worker can write while request handlers read. SQLite returns naive datetimes, so the service treats stored values as UTC when serializing. Tables are created at startup (`init_db()` in the lifespan). There is no users or sessions table: each row is a self-contained research run (see [Limitations](#limitations) for the single-user assumptions).
 
@@ -652,7 +652,7 @@ SQLite details: the engine sets `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeo
 
 ### Responsive layout
 
-- Desktop (`xl` and up): two-column workspace — execution console + history on the left (5/12), report on the right (7/12).
+- Desktop (`xl` and up): two-column workspace: execution console + history on the left (5/12), report on the right (7/12).
 - Tablet / mobile: single column; report first (with the live `latest event` line while running), then execution console and history. Verified with 0 px horizontal overflow at 390 px and 820 px widths during the ad-hoc browser run.
 
 ---
@@ -681,8 +681,8 @@ Observed result on the final code: **134 passed** (`71 + 20 + 20 + 23`), about 1
 
 ```powershell
 cd frontend
-npm run lint    # oxlint — passed with no warnings or errors
-npm run build   # tsc -b && vite build — succeeded
+npm run lint    # oxlint: passed with no warnings or errors
+npm run build   # tsc -b && vite build: succeeded
 ```
 
 Observed build output on the final code: 2 504 modules transformed; `dist/index.html` 1.08 kB (0.56 kB gzip), `dist/assets/index-*.css` 56.03 kB (9.89 kB gzip), `dist/assets/index-*.js` 437.53 kB (133.00 kB gzip). Hashed asset names change between builds.
@@ -703,10 +703,10 @@ Observed build output on the final code: 2 504 modules transformed; `dist/index.
 Use these steps once you have real keys. Expected behaviour is what the design and mocked tests predict; actual wording and tool choices depend on the model.
 
 1. **Configure:** put `GROQ_API_KEY` and `TAVILY_API_KEY` in `backend/.env`, start the backend and frontend as in [Getting started](#getting-started). The header should show **Agent ready** and no setup banner.
-2. **Scenario 1 — Web research + report:** enter *"Research LangGraph and CrewAI, compare their main features and recommend which one is more suitable for a small AI project."* (or click **Compare frameworks**). Expected: the console shows "Agent selected tool: Web Search.", running and completed search events with the actual queries and result counts, then "Final answer generated."; the report contains a Markdown comparison table, a recommendation, clickable source links, a **Sources** section listing the real URLs returned by Tavily, and an **Execution summary** with tool calls, sources, steps and duration. If Tavily is not configured, the search tool event is marked failed and the report explains that web search was unavailable.
-3. **Scenario 2 — Calculator:** click **Percentage increase** and start. Expected: a `decision` event selecting Calculator, a tool event with `Result: 33.333333` (showing `percent_change(450, 600)` underneath), and a report concluding **33.33%** with a brief method note. Fast local tools can finish between polls, so you may only see the completed tool event.
-4. **Scenario 3 — Text analysis:** click **Analyze a paragraph** and start. Expected: a `text_analyzer` tool event showing the word/sentence/key-point counts computed from the example paragraph, then a report with the key points and statistics. No external call is made for the analysis itself.
-5. **Scenario 4 — Multi-tool research:** click **Multi-tool research** (current AI API prices + percentage difference). Expected: the model searches the web (possibly several times), uses the calculator on prices it actually found, and reports results with sources — or explicitly says which prices it could not verify if search results lack them. The tool-call footer shows `n / 6`.
+2. **Scenario 1 (web research + report):** enter *"Research LangGraph and CrewAI, compare their main features and recommend which one is more suitable for a small AI project."* (or click **Compare frameworks**). Expected: the console shows "Agent selected tool: Web Search.", running and completed search events with the actual queries and result counts, then "Final answer generated."; the report contains a Markdown comparison table, a recommendation, clickable source links, a **Sources** section listing the real URLs returned by Tavily, and an **Execution summary** with tool calls, sources, steps and duration. If Tavily is not configured, the search tool event is marked failed and the report explains that web search was unavailable.
+3. **Scenario 2 (calculator):** click **Percentage increase** and start. Expected: a `decision` event selecting Calculator, a tool event with `Result: 33.333333` (showing `percent_change(450, 600)` underneath), and a report concluding **33.33%** with a brief method note. Fast local tools can finish between polls, so you may only see the completed tool event.
+4. **Scenario 3 (text analysis):** click **Analyze a paragraph** and start. Expected: a `text_analyzer` tool event showing the word/sentence/key-point counts computed from the example paragraph, then a report with the key points and statistics. No external call is made for the analysis itself.
+5. **Scenario 4 (multi-tool research):** click **Multi-tool research** (current AI API prices + percentage difference). Expected: the model searches the web (possibly several times), uses the calculator on prices it actually found, and reports results with sources, or explicitly says which prices it could not verify if search results lack them. The tool-call footer shows `n / 6`.
 6. **Limit behaviour:** set `MAX_AGENT_ITERATIONS=1` in `backend/.env` and restart, then run Scenario 1 or 4. Expected: at most one tool executes; the execution panel footer shows a "Limit reached" marker and the timeline includes a `limit_reached` event, followed by a final answer that only uses what was gathered and says what could not be completed.
 7. **Failure states:** temporarily clear `GROQ_API_KEY` and restart; the header shows **Setup required**, the banner explains what to add, and a run ends as failed with a clear error card. Stop the backend while the page is open and press Retry / refresh to see the offline banner.
 8. **History:** after several runs, open an older entry from **Recent research** (its report, sources, summary and trace are restored from SQLite), then delete it; deleting the currently displayed entry clears both panels.
@@ -740,11 +740,11 @@ Troubleshooting: `401`/invalid key from Groq surfaces as "The AI model rejected 
 | | Classic chatbot | RAG (retrieval-augmented generation) | Agentic AI (ResearchPilot) |
 | --- | --- | --- | --- |
 | Control flow | Fixed: prompt → answer | Fixed pipeline: retrieve top-k → stuff into prompt → answer | The LLM chooses actions in a loop: decide → act → observe → decide again |
-| External data | None (training data only) | Pre-indexed corpus retrieved on every query | Tools invoked on demand — here live web search, plus a calculator and a local text analyser |
+| External data | None (training data only) | Pre-indexed corpus retrieved on every query | Tools invoked on demand: here live web search, plus a calculator and a local text analyser |
 | Multi-step work | No | Usually single pass | Multiple dependent steps; results of one step inform the next; stops when it has enough |
 | Sources | None | Retrieved chunks (often hidden) | URLs actually returned by the search tool, shown next to the report |
 | Failure handling | Ends | Ends | Tool errors are fed back to the model, which can adapt, use another tool, or explain the gap |
-| Autonomy guard rails | — | — | Iteration budget, schema-validated arguments, allow-listed calculator, no `eval`, explicit failure states |
+| Autonomy guard rails | - | - | Iteration budget, schema-validated arguments, allow-listed calculator, no `eval`, explicit failure states |
 
 A RAG system would answer "compare LangGraph and CrewAI" only from whatever was pre-indexed. ResearchPilot decides *whether* to search, may search more than once with different queries, can compute a percentage difference with a dedicated calculator instead of guessing arithmetic, can analyse text the user pasted without sending it to a search API, and exposes each of those steps as an auditable event.
 
@@ -752,9 +752,9 @@ A RAG system would answer "compare LangGraph and CrewAI" only from whatever was 
 
 ## How ResearchPilot demonstrates agentic behaviour
 
-- **Tool choice is the model's:** the graph has no intent classifier or keyword rules. The same `agent` node handles "Calculate …" (calculator), "Analyze this text …" (text analyser), "Research …" (web search, often several searches), and general questions (no tools — direct answer). Tests prove each path with a scripted LLM, and the live model is prompted, not forced.
+- **Tool choice is the model's:** the graph has no intent classifier or keyword rules. The same `agent` node handles "Calculate …" (calculator), "Analyze this text …" (text analyser), "Research …" (web search, often several searches), and general questions (no tools; direct answer). Tests prove each path with a scripted LLM, and the live model is prompted, not forced.
 - **Observation drives the next decision:** every tool result returns to the LLM as a `ToolMessage`, and the `tools → agent` edge loops until the model answers without tool calls or the budget is exhausted.
-- **Multiple tools and parallel calls:** the model can request several tools in one turn (executed in order in `tools`) or chain them across turns — e.g. search for prices, then call the calculator on the numbers it actually found.
+- **Multiple tools and parallel calls:** the model can request several tools in one turn (executed in order in `tools`) or chain them across turns, e.g. search for prices, then call the calculator on the numbers it actually found.
 - **Bounded autonomy with graceful degradation:** the iteration limit is enforced structurally (skipped calls, `limit_reached` event, forced synthesis without tools), and tool failures (missing key, network error, bad arguments) are observations the model must handle honestly rather than crashes.
 - **Auditability:** each decision, tool call (with arguments and duration) and result is stored as an event; the source list is derived from tool output, not from model text; hidden reasoning is stripped.
 
@@ -762,14 +762,14 @@ A RAG system would answer "compare LangGraph and CrewAI" only from whatever was 
 
 ## Limitations
 
-- **Live providers unverified here:** no real Groq or Tavily call was made during development (no keys). Model behaviour, latency, rate limits and Tavily result quality with real credentials are untested in this environment. The default model `openai/gpt-oss-120b` was chosen because it is a Groq-hosted tool-calling model — confirm it is available to your Groq account and change `GROQ_MODEL` if needed. Think-tag blocks in model output are stripped by a regex-based safeguard (complete think blocks and a leading orphan closing tag), which is not a guarantee against every reasoning format a provider might emit.
+- **Live providers unverified here:** no real Groq or Tavily call was made during development (no keys). Model behaviour, latency, rate limits and Tavily result quality with real credentials are untested in this environment. The default model `openai/gpt-oss-120b` was chosen because it is a Groq-hosted tool-calling model; confirm it is available to your Groq account and change `GROQ_MODEL` if needed. Think-tag blocks in model output are stripped by a regex-based safeguard (complete think blocks and a leading orphan closing tag), which is not a guarantee against every reasoning format a provider might emit.
 - **In-process background execution:** `?wait=false` uses FastAPI `BackgroundTasks` inside the single API process. If the process dies mid-run (crash, `--reload` restart, Ctrl+C), the record can remain `running` forever; there is no resume, queue, retry or cancellation endpoint. A single Uvicorn worker is assumed; SQLite is not suitable for multiple workers or hosts.
 - **No crash recovery / stuck-run cleanup:** no startup job reconciles `pending`/`running` records.
 - **Polling latency:** UI updates are up to ~0.7 s behind; very fast tools usually appear only in their completed state.
 - **Last-write-wins on events:** each event update reads, modifies and writes the JSON list without optimistic locking. Fine for one run per record; overlapping writers for the same record are not expected.
 - **Submission/report fidelity depends on the LLM:** the prompt forbids inventing URLs, numbers or facts and the UI only lists tool-returned sources, but nothing verifies that every sentence of the generated report is grounded in tool output. Treat reports as AI-generated drafts; the UI includes a reminder to verify critical facts.
 - **Search quality and cost:** results are limited to what Tavily returns (default 4 per search, max 5); each search and each LLM turn has latency and API cost. Web search uses `search_depth="basic"`; no page fetching, crawling or PDF reading.
-- **Calculator scope:** arithmetic, percentages and a few helpers only — no units, symbolic algebra, statistics or date maths. `percent_change` uses `abs(old)` in the denominator.
+- **Calculator scope:** arithmetic, percentages and a few helpers only; no units, symbolic algebra, statistics or date maths. `percent_change` uses `abs(old)` in the denominator.
 - **Text analyser scope:** English-centric stop-word list and a simple frequency-based extractive heuristic; it does not summarise abstractively or understand other languages well.
 - **Input limits:** task 3–8 000 characters; request body limited by `MAX_REQUEST_BYTES` (default 128 000) using the declared `Content-Length` header only (chunked requests without that header are not measured). Text analyser accepts up to 20 000 characters per call.
 - **No authentication, multi-tenancy, rate limiting or per-user isolation:** history is global to the deployment and anyone who can reach the API can read or delete it. Intended for local/single-user use or behind your own auth proxy.
@@ -790,7 +790,7 @@ A RAG system would answer "compare LangGraph and CrewAI" only from whatever was 
 - **Durable execution:** move background runs to a real queue/worker (e.g. Celery/RQ/Arq with Redis) or enable LangGraph checkpointing so runs survive restarts, can be cancelled, and can resume after human approval.
 - **Database migrations:** Alembic for schema evolution; switch to PostgreSQL + JSONB when moving beyond single-user local use; paginate history.
 - **Structured citations:** have the model reference source indices and render inline citation chips linked to the Sources list; verify cited URLs are a subset of tool-returned URLs.
-- **More tools:** page fetch/extraction for deeper research, a date/time tool, unit conversion, file/CSV analysis, code execution in a sandbox, or an arXiv/docs search — each added through the same registry with schema validation and tests.
+- **More tools:** page fetch/extraction for deeper research, a date/time tool, unit conversion, file/CSV analysis, code execution in a sandbox, or an arXiv/docs search; each added through the same registry with schema validation and tests.
 - **Agent UX:** cancel/stop button, re-run, edit-and-resubmit, export report (Markdown/PDF), shareable run links, conversation follow-ups on an existing run.
 - **Prompt-injection hardening:** clearly delimit untrusted tool content, strip instruction-like content from snippets, and add evaluation cases.
 - **Observability and quotas:** structured JSON logs with request/run IDs, per-run timing metrics, token usage/cost tracking, rate limiting and simple API-key auth for shared deployments.
